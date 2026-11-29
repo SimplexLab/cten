@@ -2,6 +2,7 @@
 //! multisets. Tensors, index maps, index functions and reductions are all
 //! functions, and every operation on them is built from these.
 
+use std::any::Any;
 use std::borrow::Borrow;
 use std::rc::Rc;
 
@@ -20,6 +21,46 @@ pub trait Function {
     fn domain(&self) -> Self::Domain;
 
     fn codomain(&self) -> Self::Codomain;
+
+    /// What this function is composed of, or `None` for one that is not looked
+    /// into, such as a physical tensor. This is how a rewrite reads the
+    /// structure of an expression built with the functions of this crate,
+    /// without that structure being written out a second time.
+    fn parts(&self) -> Option<Parts>
+    where
+        Self: 'static,
+    {
+        None
+    }
+}
+
+/// A function with its type erased down to its domain and codomain, as held by
+/// a composition or a lifted function that is taken apart.
+pub struct Part(Box<dyn Any>);
+
+impl Part {
+    pub fn new<F: Function + 'static>(f: Rc<F>) -> Self {
+        let erased: Rc<dyn Function<Domain = F::Domain, Codomain = F::Codomain>> = f;
+        Self(Box::new(erased))
+    }
+
+    /// The function, if it goes from `D` to `C`. This is how one tells a function
+    /// on values from a tensor or an index map: by what it goes between.
+    pub fn get<D: Set + 'static, C: Set + 'static>(
+        &self,
+    ) -> Option<Rc<dyn Function<Domain = D, Codomain = C>>> {
+        self.0
+            .downcast_ref::<Rc<dyn Function<Domain = D, Codomain = C>>>()
+            .cloned()
+    }
+}
+
+/// The ways a function is built from others.
+pub enum Parts {
+    /// `outer ∘ inner`.
+    Composition { outer: Part, inner: Part },
+    /// `f̄`, the extension of `f` to multisets.
+    Lift(Part),
 }
 
 // A shared function is the same function, so that one can be used in several
@@ -39,12 +80,21 @@ impl<T: Function + ?Sized> Function for Rc<T> {
     fn codomain(&self) -> Self::Codomain {
         (**self).codomain()
     }
+
+    fn parts(&self) -> Option<Parts>
+    where
+        Self: 'static,
+    {
+        (**self).parts()
+    }
 }
 
-/// `f ∘ g`: applies `g`, then `f` to the result.
+/// `f ∘ g`: applies `g`, then `f` to the result. Both are shared, so that a
+/// composition can be taken apart into its parts, and a rewrite of it can reuse
+/// them as they are.
 pub struct Composition<F, G> {
-    f: F,
-    g: G,
+    f: Rc<F>,
+    g: Rc<G>,
 }
 
 /// Composes `f` after `g`. Composing a tensor after an index map re-indexes it,
@@ -60,7 +110,10 @@ where
         codomain.lies_in(&domain),
         "the inner function lands in {codomain:?}, which does not lie in the domain {domain:?} of the outer one"
     );
-    Composition { f, g }
+    Composition {
+        f: Rc::new(f),
+        g: Rc::new(g),
+    }
 }
 
 impl<F, G> Function for Composition<F, G>
@@ -82,6 +135,16 @@ where
     fn codomain(&self) -> Self::Codomain {
         self.f.codomain()
     }
+
+    fn parts(&self) -> Option<Parts>
+    where
+        Self: 'static,
+    {
+        Some(Parts::Composition {
+            outer: Part::new(Rc::clone(&self.f)),
+            inner: Part::new(Rc::clone(&self.g)),
+        })
+    }
 }
 
 /// A function from multisets to multisets: the extension of `f` to multisets,
@@ -89,11 +152,11 @@ where
 /// of its elements, repeats included, so it goes from the multisets of the
 /// domain of `f` to those of its codomain.
 pub struct MultiFunction<F> {
-    f: F,
+    f: Rc<F>,
 }
 
 pub fn multiset_lift<F: Function>(f: F) -> MultiFunction<F> {
-    MultiFunction { f }
+    MultiFunction { f: Rc::new(f) }
 }
 
 impl<F: Function> Function for MultiFunction<F> {
@@ -112,6 +175,13 @@ impl<F: Function> Function for MultiFunction<F> {
 
     fn codomain(&self) -> Self::Codomain {
         Multisets::new(self.f.codomain())
+    }
+
+    fn parts(&self) -> Option<Parts>
+    where
+        Self: 'static,
+    {
+        Some(Parts::Lift(Part::new(Rc::clone(&self.f))))
     }
 }
 

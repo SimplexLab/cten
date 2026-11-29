@@ -208,8 +208,19 @@ fn assert_inv_affine_matches_a_scan(
         offset,
         HRect::new(shape.clone()),
     ));
+    // The bound on the size of the multisets is never too low.
+    let bound = inv_affine
+        .signature()
+        .codomain()
+        .max_len()
+        .expect("an inv affine always bounds its multisets");
     for y in indices(&shape) {
         let lands = expected.remove(&y).unwrap_or_default();
+        assert!(
+            lands.len() <= bound,
+            "{} indices land on {y:?}",
+            lands.len()
+        );
         assert_eq!(sorted(inv_affine.map(&y)), lands, "at {y:?}");
     }
 }
@@ -406,4 +417,68 @@ fn a_where_sends_each_index_to_the_part_its_condition_picks() {
     assert_eq!(picks.map(&[0]), vec![0, 0]);
     assert_eq!(picks.map(&[1]), vec![1, 1]);
     assert_eq!(picks.map(&[2]), vec![0, 2]);
+}
+
+/// The bound the codomain of `psi` gives on the size of its multisets.
+fn max_len(psi: &impl IndexFunction<Codomain = cten::Multisets<HRect>>) -> Option<usize> {
+    psi.signature().codomain().max_len()
+}
+
+/// Whether `psi` is known to send every index to at most one index.
+fn at_most_one(psi: &impl IndexFunction<Codomain = cten::Multisets<HRect>>) -> bool {
+    max_len(psi).is_some_and(|len| len <= 1)
+}
+
+#[test]
+fn multi_index_functions_bound_the_size_of_their_multisets() {
+    let shape = HRect::new(vec![6, 5]);
+    let unique = COO::new(shape.clone(), vec![vec![0, 0], vec![4, 2], vec![5, 4]]);
+    let repeated = COO::new(shape.clone(), vec![vec![0, 0], vec![4, 2], vec![0, 0]]);
+    let rows = InvProjection::new(shape.clone(), 1);
+    let empty = EmptyMapping::new(shape.clone(), HRect::new(vec![0]));
+    let diagonal = Diagonal::new(HRect::new(vec![4, 4, 4]));
+
+    assert_eq!(max_len(&empty), Some(0));
+    assert_eq!(max_len(&diagonal), Some(1));
+    assert_eq!(max_len(&unique), Some(1));
+    assert_eq!(max_len(&repeated), Some(2));
+    assert_eq!(repeated.map(&[0, 0]).len(), 2);
+    assert_eq!(max_len(&rows), Some(5));
+    assert!(at_most_one(&empty) && at_most_one(&diagonal) && at_most_one(&unique));
+    assert!(!at_most_one(&repeated) && !at_most_one(&rows));
+}
+
+// A basis of full column rank sends no two indices to one; otherwise only the
+// size of the box is claimed, even where, as on a box of one index along the
+// kernel, no two indices actually land on one.
+#[test]
+fn an_inv_affine_is_at_most_one_when_its_basis_is_injective() {
+    let inv_affine = |basis: Vec<Vec<i64>>, physical: Vec<usize>, shape: Vec<usize>| {
+        let offset = vec![0; shape.len()];
+        InvAffine::new(Affine::new(
+            HRect::new(physical),
+            basis,
+            offset,
+            HRect::new(shape),
+        ))
+    };
+
+    assert!(at_most_one(&inv_affine(
+        vec![vec![2], vec![3]],
+        vec![3],
+        vec![5, 7]
+    )));
+    assert!(at_most_one(&inv_affine(
+        vec![vec![1, 0], vec![1, 1]],
+        vec![4, 3],
+        vec![4, 6]
+    )));
+    let summed = inv_affine(vec![vec![1, 1]], vec![3, 3], vec![5]);
+    assert_eq!(max_len(&summed), Some(9));
+    assert!(!at_most_one(&summed));
+    assert!(!at_most_one(&inv_affine(
+        vec![vec![1, 1]],
+        vec![3, 1],
+        vec![3]
+    )));
 }
