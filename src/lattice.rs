@@ -38,6 +38,13 @@ impl Preimage {
         }
     }
 
+    /// Whether `x ↦ basis·x` sends no two integer points to one, which is when
+    /// the basis has full column rank. It then sends no two indices of the box
+    /// to one either, so `solve` finds at most one of them.
+    pub(crate) fn is_injective(&self) -> bool {
+        self.h_pivots.len() == self.extents.len()
+    }
+
     /// Every index `x` of the box with `basis·x = c`.
     pub(crate) fn solve(&self, c: &[i64]) -> Vec<Vec<usize>> {
         let mut z = vec![0; self.h_pivots.len()];

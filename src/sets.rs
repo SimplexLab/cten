@@ -161,20 +161,40 @@ impl<A> Set for Values<A> {
     }
 }
 
-/// The multisets of elements of `S`, written `M(S)` in the paper.
+/// The multisets of elements of `S`, written `M(S)` in the paper, or only those
+/// of at most a given number of elements. That bound is what makes an index
+/// function `ψ: 𝒱 → ℳ(𝒰)` that of a sparse tensor (Definition 4): with a
+/// bound of one, every index is sent to at most one stored value. It is part of
+/// the codomain, so that a rewrite can ask any `ψ` for it, whatever its type.
 #[derive(Clone, Debug)]
 pub struct Multisets<S> {
     set: S,
+    max_len: Option<usize>,
 }
 
 impl<S> Multisets<S> {
+    /// All the multisets of elements of `set`, of any size.
     pub fn new(set: S) -> Self {
-        Self { set }
+        Self { set, max_len: None }
+    }
+
+    /// The multisets of elements of `set` holding at most `max_len` of them.
+    pub fn at_most(set: S, max_len: usize) -> Self {
+        Self {
+            set,
+            max_len: Some(max_len),
+        }
     }
 
     /// The set the elements of the multisets are drawn from.
     pub fn set(&self) -> &S {
         &self.set
+    }
+
+    /// The most elements a multiset of this set holds, or `None` for no bound.
+    /// A bound may be loose, but is never too low.
+    pub fn max_len(&self) -> Option<usize> {
+        self.max_len
     }
 }
 
@@ -183,6 +203,11 @@ impl<S: Set> Set for Multisets<S> {
     type Owned = Multiset<S::Owned>;
 
     fn lies_in(&self, other: &Self) -> bool {
-        self.set.lies_in(&other.set)
+        let within = match (self.max_len, other.max_len) {
+            (_, None) => true,
+            (Some(len), Some(other)) => len <= other,
+            (None, Some(_)) => false,
+        };
+        within && self.set.lies_in(&other.set)
     }
 }

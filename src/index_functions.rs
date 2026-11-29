@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::function::Function;
@@ -338,7 +339,7 @@ pub struct EmptyMapping {
 impl EmptyMapping {
     pub fn new(domain: HRect, codomain: HRect) -> Self {
         Self {
-            signature: MultiIndexFunctionSignature::new(domain, Multisets::new(codomain)),
+            signature: MultiIndexFunctionSignature::new(domain, Multisets::at_most(codomain, 0)),
         }
     }
 }
@@ -363,8 +364,14 @@ pub struct COO {
 impl COO {
     pub fn new(domain: HRect, inverse_coords: Vec<Vec<usize>>) -> Self {
         let codomain = HRect::new(vec![inverse_coords.len()]);
+        // An index is sent to every stored value at its coordinate, so to as
+        // many as the coordinate repeated most often.
+        let max_len = most_repeated(&inverse_coords, domain.ndim());
         Self {
-            signature: MultiIndexFunctionSignature::new(domain, Multisets::new(codomain)),
+            signature: MultiIndexFunctionSignature::new(
+                domain,
+                Multisets::at_most(codomain, max_len),
+            ),
             inverse_coords,
         }
     }
@@ -372,6 +379,21 @@ impl COO {
     pub fn inverse_coords(&self) -> &[Vec<usize>] {
         &self.inverse_coords
     }
+}
+
+/// How many times the coordinate repeated most often appears: at most this many
+/// of them match an index. A coordinate with fewer or more coordinates than the
+/// domain has dimensions is matched on a part of the index only, so then only
+/// the count of all of them is a safe bound.
+fn most_repeated(coords: &[Vec<usize>], ndim: usize) -> usize {
+    if coords.iter().any(|coord| coord.len() != ndim) {
+        return coords.len();
+    }
+    let mut counts: HashMap<&[usize], usize> = HashMap::new();
+    for coord in coords {
+        *counts.entry(coord).or_default() += 1;
+    }
+    counts.into_values().max().unwrap_or(0)
 }
 
 impl IndexFunction for COO {
@@ -408,7 +430,7 @@ impl Diagonal {
         Self {
             signature: MultiIndexFunctionSignature::new(
                 domain,
-                Multisets::new(HRect::new(vec![extent])),
+                Multisets::at_most(HRect::new(vec![extent]), 1),
             ),
         }
     }
@@ -487,11 +509,11 @@ impl InvProjection {
             codomain.ndim()
         );
         let mut shape = codomain.shape().to_vec();
-        shape.remove(dim);
+        let extent = shape.remove(dim);
         Self {
             signature: MultiIndexFunctionSignature::new(
                 HRect::new(shape),
-                Multisets::new(codomain),
+                Multisets::at_most(codomain, extent),
             ),
             dim,
         }
@@ -615,10 +637,19 @@ impl InvAffine {
             offset,
         } = affine;
         let preimage = Preimage::new(&basis, signature.domain().shape());
+        // An injective affine map sends at most one index of the box back to
+        // each one. Otherwise this is not worked out, and the size of the box
+        // is the bound.
+        let size: usize = signature.domain().shape().iter().product();
+        let max_len = if preimage.is_injective() {
+            size.min(1)
+        } else {
+            size
+        };
         Self {
             signature: MultiIndexFunctionSignature::new(
                 signature.codomain().clone(),
-                Multisets::new(signature.domain().clone()),
+                Multisets::at_most(signature.domain().clone(), max_len),
             ),
             offset,
             preimage,

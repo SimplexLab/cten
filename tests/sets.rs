@@ -1,4 +1,4 @@
-use cten::{HRect, IndexSet, JaggedDomain};
+use cten::{HRect, IndexSet, JaggedDomain, Multisets, Set};
 
 #[test]
 fn a_hrect_holds_exactly_the_indices_within_its_shape() {
@@ -57,4 +57,20 @@ fn a_jagged_domain_needs_parts_of_one_rank() {
 #[should_panic(expected = "at least one part")]
 fn a_jagged_domain_needs_a_part() {
     JaggedDomain::new(vec![]);
+}
+
+// The multisets of at most k elements lie in those of at most more, and in
+// those of any size, but not the other way round.
+#[test]
+fn multisets_of_bounded_size_lie_in_those_of_a_larger_bound() {
+    let hrect = || HRect::new(vec![4]);
+    let any = Multisets::new(hrect());
+    let one = Multisets::at_most(hrect(), 1);
+    let two = Multisets::at_most(hrect(), 2);
+
+    assert_eq!(any.max_len(), None);
+    assert_eq!(one.max_len(), Some(1));
+    assert!(one.lies_in(&two) && one.lies_in(&any) && two.lies_in(&any));
+    assert!(!two.lies_in(&one) && !any.lies_in(&two));
+    assert!(!Multisets::at_most(HRect::new(vec![5]), 1).lies_in(&any));
 }

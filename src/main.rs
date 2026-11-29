@@ -1,8 +1,9 @@
 use std::rc::Rc;
 
 use cten::{
-    COO, Function, HRect, Physical, Product, Stride, Sum, Sup, compose, diagonalize, eye, movedim,
-    multiset_lift, negate, ones, square, transpose, zeros,
+    COO, Function, HRect, Physical, Product, Stride, Sum, Sup, ValueFunction, compose, diagonalize,
+    eye, format_boxed, movedim, multiset_lift, negate, ones, rewrite, rewrite_with, square,
+    transpose, zeros,
 };
 
 fn main() {
@@ -77,4 +78,15 @@ fn main() {
     println!("\nzeroed:\n{zeroed}");
     // Transposing an identity built over no data at all gives it back.
     println!("\ntransposed_identity:\n{transposed_identity}");
+
+    // Rewriting: by Theorem 1, relu is applied to the 6 stored values of the
+    // sparse tensor only, and not at its 30 indices.
+    let relu = ValueFunction::new(|x: f32| x.max(0.0));
+    let relu_sparse = Rc::new(compose(relu, transpose(sparse_coo.clone())));
+    let rewritten = rewrite(relu_sparse.clone());
+    println!(
+        "\nrelu of transposed sparse_coo: {:?}",
+        rewrite_with(relu_sparse, &[])
+    );
+    println!("rewritten: {rewritten:?}\n{}", format_boxed(&rewritten));
 }
